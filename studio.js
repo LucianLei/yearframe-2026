@@ -535,18 +535,17 @@ function drawBackdropType(w,h,colors,config) {
   const small = Math.min(w,h);
   const light = colors.slice(0,3);
   ctx.save();
-  ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '700 '+(portrait ? w*.48 : h*.53)+'px "Baskerville","Georgia",serif';
-  const yearW = ctx.measureText(year).width;
-  const stretch = w*(portrait ? .99 : .92)/Math.max(1,yearW);
-  ctx.translate(w*.5,h*(portrait ? .126 : .18));
-  ctx.scale(stretch,1);
-  ctx.fillStyle = colorString(light,.135);
-  ctx.strokeStyle = colorString(light,.49);
-  ctx.lineWidth = small*.0018;
-  ctx.fillText(year,0,0);
-  ctx.strokeText(year,0,0);
+  ctx.font = '700 '+(portrait ? w*.44 : small*.52)+'px "PingFang SC","Helvetica Neue",system-ui,sans-serif';
+  ctx.fillStyle = colorString(light,.19);
+  ctx.strokeStyle = colorString(light,.62);
+  ctx.lineWidth = small*.0022;
+  ctx.textAlign = 'left';
+  ctx.fillText(year.slice(0,2),w*.035,h*(portrait ? .103 : .145),w*.62);
+  ctx.strokeText(year.slice(0,2),w*.035,h*(portrait ? .103 : .145),w*.62);
+  ctx.textAlign = 'right';
+  ctx.fillText(year.slice(2),w*.965,h*(portrait ? .60 : .61),w*.62);
+  ctx.strokeText(year.slice(2),w*.965,h*(portrait ? .60 : .61),w*.62);
   ctx.restore();
   if (!title) return;
   ctx.save();
@@ -675,10 +674,18 @@ function glassCard(x,y,w,h) {
   ctx.restore();
 }
 
-function photoCardTop(item) {
+function photoFrame(item) {
   const node = loadItem(item).node;
-  const height = node.naturalWidth && node.naturalHeight ? Math.min(635,622*node.naturalHeight/node.naturalWidth) : 415;
-  return Math.max(570,428+height/2);
+  const showYear = active().backdropType !== 'off';
+  const sourceWidth = node.naturalWidth || 4;
+  const sourceHeight = node.naturalHeight || 3;
+  const fit = Math.min(622/sourceWidth,(showYear ? 520 : 635)/sourceHeight);
+  return {node,width:sourceWidth*fit,height:sourceHeight*fit,centerY:showYear ? .363 : .303};
+}
+
+function photoCardTop(item) {
+  const {height,centerY} = photoFrame(item);
+  return Math.max(570,1280*centerY+40+height/2);
 }
 
 function photoCardHeight(item) {
@@ -744,15 +751,12 @@ function drawPhoto(w,h,small) {
   }
   const {item,offset,length,index} = slide;
   const config = active();
-  const node = loadItem(item).node;
+  const frame = photoFrame(item);
   const progress = clamp((current-offset)/length,0,1);
   const editable = !present && !exporting;
   const scale = clamp(item.scale ?? 1,.7,1.35)*(config.motion === 'zoom' ? 1+progress*.042 : 1);
-  const sourceWidth = node.naturalWidth || 4;
-  const sourceHeight = node.naturalHeight || 3;
-  const fit = Math.min(622/sourceWidth,635/sourceHeight)*scale;
-  const width = sourceWidth*fit, height = sourceHeight*fit;
-  const x = w*(.5+(item.x ?? 0)), y = h*(.303+(item.y ?? 0));
+  const width = frame.width*scale, height = frame.height*scale;
+  const x = w*(.5+(item.x ?? 0)), y = h*(frame.centerY+(item.y ?? 0));
   const opacity = (playing || exporting) && index > 0 && config.motion !== 'none' ?
     .22+.78*clamp((current-offset)/(config.motion === 'fade' ? .24 : .42),0,1) : 1;
   ctx.save();
@@ -766,7 +770,7 @@ function drawPhoto(w,h,small) {
   ctx.shadowColor = 'transparent';
   ctx.save();
   ctx.clip();
-  drawCover(node,x-width/2,y-height/2,width,height);
+  drawCover(frame.node,x-width/2,y-height/2,width,height);
   ctx.restore();
   ctx.strokeStyle = '#e9e0ff73';
   ctx.lineWidth = 1.5;
