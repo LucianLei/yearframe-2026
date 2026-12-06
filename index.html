@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f7f6fa">
+<title>年度片场 · Yearframe</title>
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="mark" aria-hidden="true">✳</span><div><strong>YEARFRAME</strong><small>年度片场</small></div></div>
+  <div class="project"><input id="project" aria-label="项目名称" value="我的 2026 年度回顾"><span id="save-status" role="status">正在打开…</span></div>
+  <div class="top-actions"><button id="presentation" class="button">▷ <span>放映</span></button><button id="export" class="button primary">↥ <span>导出</span></button></div>
+</header>
+<main class="studio">
+  <aside class="left panel">
+    <div class="panel-head"><h2>章节</h2></div>
+    <nav id="chapters" aria-label="年度回顾章节"></nav>
+    <div class="asset-head"><h2>素材</h2><button id="upload" class="icon" aria-label="导入素材" title="导入素材">＋</button></div>
+    <input type="file" id="files" multiple hidden>
+    <input type="file" id="audio-file" accept="audio/*" hidden>
+    <div id="drop" tabindex="0" role="button">＋ <span>导入照片</span><small>也可以把文件拖到这里</small></div>
+    <ul id="assets"></ul>
+  </aside>
+  <section class="workspace" aria-label="编辑画布">
+    <div class="work-head"><div><span class="eyebrow">工作画布</span><h1 id="work-title">年度照片</h1></div><label class="ratio"><span>画幅</span><select id="ratio"><option value="wide">16:9 横版</option><option value="portrait">9:16 竖版</option><option value="square">1:1 方形</option></select></label></div>
+    <div id="stage-wrap" class="stage-wrap"><div id="stage" data-ratio="wide"><canvas id="frame" aria-label="画面预览，按住并拖动照片或文字可调整位置"></canvas></div></div>
+    <div id="transport" class="transport"><button id="back" class="icon" aria-label="回到开头" title="回到开头">↤</button><button id="play" class="play" aria-label="播放">▶</button><button id="forward" class="icon" aria-label="跳到结尾" title="跳到结尾">↦</button><span id="time">0:00 / 0:08</span><span id="move-hint" class="move-hint">点击画面选择图层，拖动调整位置</span></div>
+    <section class="timeline panel"><div class="panel-head"><h2>时间线</h2><span id="timeline-label"></span></div><div class="scrubber"><input id="seek" type="range" aria-label="播放进度" min="0" step=".01" value="0"></div><div id="track" class="track"></div></section>
+  </section>
+  <aside class="right panel"><div class="panel-head"><h2>属性</h2><span id="mode-label">画面</span></div><div id="inspector"></div></aside>
+</main>
+<dialog id="export-dialog">
+  <form method="dialog"><div class="panel-head"><h2>导出当前章节</h2><button class="icon" aria-label="关闭">×</button></div></form>
+  <p>按当前画幅保存画面。动效视频会按章节时长实时录制。</p>
+  <div class="export-actions"><button id="png" class="button">保存 PNG</button><button id="movie" class="button primary">录制视频</button></div>
+</dialog>
+<div id="show-tools" hidden><button id="show-prev" class="button">上一章</button><button id="show-play" class="button">暂停</button><button id="show-next" class="button">下一章</button><button id="show-close" class="button primary">退出放映</button></div>
+<div id="notice" role="status" hidden></div>
+<script src="aurora.js"></script>
+<script src="studio.js"></script>
+</body></html>
