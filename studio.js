@@ -8,7 +8,7 @@ let glow;
 try { glow = renderer(aurora); } catch (error) { console.warn(error.message); }
 
 const sections = {
-  photo: { title:'年度照片', icon:'▧', hint:'拼贴与动效', import:'导入照片', accept:'image/*' },
+  photo: { title:'年度照片', icon:'▧', hint:'单张与故事', import:'导入照片', accept:'image/*' },
   video: { title:'年度视频', icon:'▷', hint:'片段与背景', import:'导入视频', accept:'video/*' },
   music: { title:'年度音乐', icon:'♫', hint:'推荐与歌词', import:'导入封面', accept:'image/*' }
 };
@@ -22,16 +22,19 @@ const ratios = {wide:[1280,720],portrait:[720,1280],square:[960,960]};
 const sceneNames = {0:'上下绽放',1:'俯视圆波',3:'贴边特写',17:'双端柔波'};
 const starter = options => ({
   title:'', note:'', artist:'', time:8, scene:'0', palette:'violet', light:72, speed:75,
-  motion:'drift', layout:'collage', mosaicGap:0, textX:0, textY:0, textSize:100, assets:[], ...options
+  motion:'drift', textX:0, textY:0, textSize:100, assets:[], ...options
 });
-const example = (id, name, src) => ({id,name,src,kind:'image',x:0,y:0,scale:1,angle:0});
+const example = (id,name,src,title='',story='') => ({id,name,src,kind:'image',x:0,y:0,scale:1,angle:0,title,story});
 let project = {
   name:'我的 2026 年度回顾', ratio:'wide',
   chapters:{
-    photo:starter({layout:'mosaic',title:'今年的这几帧',note:'有些瞬间，值得再看一遍。',assets:[
-      example('coast','示例 · 原野','coast.jpg'),example('dawn','示例 · 夜色','dawn.jpg'),
-      example('city','示例 · 城市','city.jpg'),example('lake','示例 · 湖面','lake.jpg'),
-      example('field','示例 · 清晨','field.jpg'),example('mountain','示例 · 山谷','mountain.jpg')
+    photo:starter({photoSeconds:5,assets:[
+      example('coast','示例 · 原野','coast.jpg','路还在向前','把这一张留到最后挑。比起抵达，我更记得出发时公路两边的风。'),
+      example('dawn','示例 · 夜色','dawn.jpg','夜色慢下来','想留下这条街，是因为那天难得没有赶路。'),
+      example('city','示例 · 城市','city.jpg','抬头的那一刻','从熟悉的街口经过，这次刚好遇见了楼缝里的光。'),
+      example('lake','示例 · 湖面','lake.jpg','水面很安静','这一张让我想起，那天在湖边什么也没做。'),
+      example('field','示例 · 清晨','field.jpg','一天的开头','太阳出来之前，山野还是雾蒙蒙的。我等到了第一束光。'),
+      example('mountain','示例 · 山谷','mountain.jpg','留一点空白','走了很久才到这里。最想记住的是坐下以后吹来的风。')
     ]}),
     video:starter({title:'相册里有声音的几秒',note:'',palette:'mint'}),
     music:starter({title:'写给 2026 的歌',artist:'歌手 · 专辑',note:'把这首歌，留在这一年。',scene:'17',palette:'amber',assets:[example('cover','示例 · 专辑封面','dawn.jpg')]})
@@ -46,7 +49,7 @@ audio.preload = 'auto';
 let audioContext, audioOutput, musicSource;
 const clipSources = new WeakMap();
 const active = () => project.chapters[chapter];
-const picked = () => active().assets.find(item => item.id === selection);
+const picked = () => chapter === 'photo' ? currentPhoto()?.item : active().assets.find(item => item.id === selection);
 const clamp = (v,min,max) => Math.max(min,Math.min(max,v));
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const displayTime = t => Math.floor(t/60) + ':' + String(Math.floor(t%60)).padStart(2,'0');
@@ -138,27 +141,56 @@ function reel() {
   });
 }
 function total() {
-  if (chapter !== 'video') return Number(active().time);
+  if (chapter === 'photo') return active().assets.length * photoSeconds();
+  if (chapter === 'music') return Number(active().time);
   return reel().reduce((seconds,clip) => seconds + clip.length,0);
 }
 
-function mosaicPages() {
-  const config = project.chapters.photo;
-  const count = config.assets.length;
-  const pages = Math.max(1,Math.ceil(count/5));
-  const size = Math.ceil(count/pages);
-  const length = config.time/pages;
-  return Array.from({length:pages},(_,i) => ({
-    index:i, item:{id:'mosaic-'+i,name:'拼图 '+(i+1)}, offset:i*length, length,
-    assets:config.assets.slice(i*size,(i+1)*size)
-  }));
+const photoSeconds = () => project.chapters.photo.photoSeconds ?? 5;
+
+function photoReel() {
+  const length = photoSeconds();
+  return project.chapters.photo.assets.map((item,index) => ({item,index,length,offset:index*length}));
 }
 
-const isMosaic = () => chapter === 'photo' && active().layout === 'mosaic';
+function currentPhoto() {
+  const photos = project.chapters.photo.assets;
+  const length = photoSeconds();
+  const index = Math.min(photos.length-1,Math.floor(current/length));
+  return photos[index] && {item:photos[index],index,length,offset:index*length};
+}
 
-function currentMosaic() {
-  const pages = mosaicPages();
-  return pages[Math.min(pages.length-1,Math.floor(current/pages[0].length))];
+const pendingMetadata = new Set();
+function hydratePhotoMetadata(item) {
+  if (!item.blob || item.metadataRead || pendingMetadata.has(item.id)) return;
+  pendingMetadata.add(item.id);
+  readPhotoMetadata(item.blob).then(metadata => {
+    if (!project.chapters.photo.assets.includes(item)) return;
+    item.metadataRead = true;
+    item.capture = {...metadata,...item.capture};
+    if (chapter === 'photo' && picked() === item) {
+      for (const [key,value] of Object.entries(item.capture)) {
+        const control = el('inspector').querySelector('[data-field="capture-' + key + '"]');
+        if (control && control !== document.activeElement) control.value = value;
+      }
+      const status = el('metadata-status');
+      if (status) status.textContent = metadataStatus(item);
+    }
+    save();
+  }).catch(() => {
+    if (!project.chapters.photo.assets.includes(item)) return;
+    item.metadataRead = true;
+    if (chapter === 'photo' && picked() === item && el('metadata-status')) {
+      el('metadata-status').textContent = metadataStatus(item);
+    }
+    save();
+  }).finally(() => pendingMetadata.delete(item.id));
+}
+
+function metadataStatus(item) {
+  if (!item.blob) return '示例照片，可手动填写。';
+  if (!item.metadataRead) return '正在读取照片自带的拍摄信息…';
+  return Object.values(item.capture ?? {}).some(Boolean) ? '可修改或补充拍摄信息。' : '未找到可读取的拍摄信息，可手动填写。';
 }
 
 function currentClip() {
@@ -233,10 +265,10 @@ function durationLabel() {
 function updateTimeline() {
   const limit = durationLabel();
   el('timeline-label').textContent = chapter === 'video' ? (reel().length + ' 个片段') :
-    isMosaic() ? mosaicPages().length + ' 组拼图 · ' + limit + ' 秒' : limit + ' 秒';
+    chapter === 'photo' ? active().assets.length + ' 张照片 · ' + limit + ' 秒' : limit + ' 秒';
   el('play').disabled = !limit;
   el('seek').disabled = !limit;
-  const items = chapter === 'video' ? reel() : isMosaic() ? mosaicPages() : [{item:{id:'scene',name:sections[chapter].title},length:limit,offset:0}];
+  const items = chapter === 'video' ? reel() : chapter === 'photo' ? photoReel() : [{item:{id:'scene',name:sections[chapter].title},length:limit,offset:0}];
   el('track').innerHTML = items.map(clip =>
     '<button class="clip" style="flex:' + (clip.length || 1) + '" data-goto="' + clip.offset + '" data-id="' + escape(clip.item.id) + '" title="' + escape(clip.item.name) + '">' +
     escape(clip.item.name) + ' · ' + Number(clip.length.toFixed(1)) + 's</button>'
@@ -245,7 +277,7 @@ function updateTimeline() {
 }
 
 function updateClip() {
-  visibleClip = chapter === 'video' ? currentClip()?.item.id : isMosaic() ? currentMosaic().item.id : 'scene';
+  visibleClip = chapter === 'video' ? currentClip()?.item.id : chapter === 'photo' ? currentPhoto()?.item.id : 'scene';
   for (const clip of el('track').children) clip.classList.toggle('current',clip.dataset.id === visibleClip);
 }
 
@@ -254,9 +286,10 @@ function renderAssets() {
   el('drop').querySelector('span').textContent = info.import;
   el('files').accept = info.accept;
   el('files').multiple = chapter !== 'music';
+  const activeId = chapter === 'photo' ? currentPhoto()?.item.id : selection;
   el('assets').innerHTML = active().assets.map(item => {
     const thumb = item.kind === 'image' ? '<img class="thumb" alt="" src="' + escape(loadItem(item).source) + '">' : '<span class="thumb" aria-hidden="true">▷</span>';
-    return '<li class="asset' + (selection === item.id ? ' active' : '') + '"><button class="asset-select" data-select="' + escape(item.id) +
+    return '<li class="asset' + (activeId === item.id ? ' active' : '') + '"><button class="asset-select" data-select="' + escape(item.id) +
       '" title="' + escape(item.name) + '">' + thumb + '<span>' + escape(item.name) + '</span></button><button class="icon" data-remove="' +
       escape(item.id) + '" title="移除素材" aria-label="移除 ' + escape(item.name) + '">×</button></li>';
   }).join('');
@@ -276,16 +309,18 @@ function section(title, content) { return '<section><h3>' + title + '</h3>' + co
 function renderInspector() {
   const config = active();
   const item = picked();
+  if (chapter === 'photo') {
+    renderPhotoInspector(config,item);
+    return;
+  }
   const fields = field(chapter === 'music' ? '歌曲 / 专辑' : '标题','title','text',config.title,'maxlength="100"') +
     (chapter === 'music' ? field('歌手 / 推荐语','artist','text',config.artist,'maxlength="100"') : '') +
     field(chapter === 'music' ? '歌词 / 文案，每行一句' : '说明文字','note','textarea',config.note);
-  const layout = chapter === 'photo' ? select('照片构图','layout',config.layout,{mosaic:'回忆拼图',collage:'错落拼贴',grid:'整齐网格',hero:'单张为主'}) +
-    (isMosaic() ? field('拼图间距','mosaicGap','range',config.mosaicGap ?? 0,'min="0" max="18" step="1"') : '') : '';
   const clipFields = item && chapter === 'video' && item.duration ?
     '<div class="fields">' + field('起点（秒）','clip-start','number',Number(item.start.toFixed(2)),'min="0" step=".1"') +
     field('终点（秒）','clip-end','number',Number(item.end.toFixed(2)),'min=".1" step=".1"') + '</div>' : '';
   const itemFields = item ? section(escape(item.name),
-    '<div class="fields">' + field('缩放','item-scale','range',isMosaic() ? Math.max(1,item.scale) : item.scale,isMosaic() ? 'min="1" max="3" step=".01"' : 'min=".3" max="3" step=".01"') +
+    '<div class="fields">' + field('缩放','item-scale','range',item.scale,'min=".3" max="3" step=".01"') +
     field('旋转','item-angle','range',item.angle,'min="-35" max="35" step="1"') + '</div>' + clipFields +
     '<div class="row-actions"><button class="button" data-action="earlier">前移</button><button class="button" data-action="later">后移</button><button class="button" data-action="reset">复位</button></div>') : '';
   const audioFields = chapter === 'music' ? section('音频',
@@ -294,12 +329,40 @@ function renderInspector() {
     (config.audio ? '<p>' + escape(config.audio.name) + '</p>' : '')) : '';
   el('mode-label').textContent = item ? '素材图层' : selection === 'text' ? '文字图层' : '画面';
   el('inspector').innerHTML = section('文字',fields + field('文字大小','textSize','range',config.textSize,'min="55" max="150"')) +
-    itemFields + section('构图与动画',layout + select('前景动效','motion',config.motion,{drift:'轻微漂浮',zoom:'慢推近',fade:'淡入',none:'静止'}) +
+    itemFields + section('构图与动画',select('前景动效','motion',config.motion,{drift:'轻微漂浮',zoom:'慢推近',fade:'淡入',none:'静止'}) +
       (chapter === 'video' ? '' : field('时长（秒）','time','number',config.time,'min="2" max="60" step="1"'))) +
     section('Afterglow 背景',select('光环场景','scene',config.scene,sceneNames) +
       select('色调','palette',config.palette,{violet:'紫罗兰',mint:'青绿色',amber:'琥珀色'}) +
       '<div class="fields">' + field('亮度','light','range',config.light,'min="0" max="100"') +
       field('速度','speed','range',config.speed,'min="0" max="180"') + '</div>') + audioFields;
+}
+
+function renderPhotoInspector(config,item) {
+  el('mode-label').textContent = selection === 'text' ? '文字卡' : item ? '单张照片' : '画面';
+  const metadata = item?.capture ?? {};
+  const details = item ? section('拍摄信息',[
+    field('拍摄设备','capture-device','text',metadata.device,'maxlength="90"'),
+    field('镜头','capture-lens','text',metadata.lens,'maxlength="90"'),
+    field('拍摄参数','capture-settings','text',metadata.settings,'maxlength="130"'),
+    field('拍摄时间','capture-date','text',metadata.date,'maxlength="60"'),
+    '<p id="metadata-status">' + metadataStatus(item) + '</p>'
+  ].join('')) + section('故事背景',
+    field('照片标题','item-title','text',item.title,'maxlength="40"') +
+    field('为什么选择这张照片？','item-story','textarea',item.story)
+  ) + section('位置与顺序',
+    field('照片缩放','item-scale','range',item.scale,'min=".7" max="1.35" step=".01"') +
+    '<div class="row-actions"><button class="button" data-action="earlier">前移</button><button class="button" data-action="later">后移</button>' +
+    '<button class="button" data-action="reset">位置复位</button></div>'
+  ) : section('照片', '<p>导入照片后，可为每一张补充拍摄信息和故事。</p>');
+  el('inspector').innerHTML = details + section('放映',
+    field('每张停留（秒）','photoSeconds','number',photoSeconds(),'min="2" max="20" step="1"') +
+    select('切换效果','motion',config.motion,{drift:'柔和淡入',zoom:'轻微推近',fade:'淡入',none:'直接切换'})
+  ) + section('Afterglow 背景',select('光环场景','scene',config.scene,sceneNames) +
+    select('色调','palette',config.palette,{violet:'紫罗兰',mint:'青绿色',amber:'琥珀色'}) +
+    '<div class="fields">' + field('亮度','light','range',config.light,'min="0" max="100"') +
+    field('速度','speed','range',config.speed,'min="0" max="180"') + '</div>');
+  const story = el('inspector').querySelector('[data-field="item-story"]');
+  if (story) story.maxLength = 200;
 }
 
 function layoutStudio() {
@@ -310,9 +373,13 @@ function layoutStudio() {
   }).join('');
   el('work-title').textContent = sections[chapter].title;
   updateHint();
-  [canvas.width,canvas.height] = ratios[project.ratio];
+  const ratio = chapter === 'photo' ? 'portrait' : project.ratio;
+  el('ratio-control').hidden = chapter === 'photo';
+  el('photo-ratio').hidden = chapter !== 'photo';
+  el('stage').dataset.chapter = chapter;
+  [canvas.width,canvas.height] = ratios[ratio];
   el('ratio').value = project.ratio;
-  el('stage').dataset.ratio = project.ratio;
+  el('stage').dataset.ratio = ratio;
   aurora.width = Math.round(canvas.width/2);
   aurora.height = Math.round(canvas.height/2);
   renderAssets();
@@ -321,13 +388,23 @@ function layoutStudio() {
 }
 
 function updateHint() {
-  el('move-hint').textContent = isMosaic() ? '拖动照片调整格内裁切' : '点击画面选择图层，拖动调整位置';
+  el('move-hint').textContent = chapter === 'photo' ? '拖动照片或文字卡，微调各自的位置' : '点击画面选择图层，拖动调整位置';
 }
 
 function seekToPhoto(id) {
-  if (!isMosaic()) return;
-  const page = mosaicPages().find(group => group.assets.some(asset => asset.id === id));
-  if (page && page.index !== currentMosaic().index) seek(page.offset+.001);
+  if (chapter !== 'photo') return;
+  const index = active().assets.findIndex(item => item.id === id);
+  if (index >= 0 && index !== currentPhoto()?.index) {
+    setPlaying(false);
+    seek(index*photoSeconds());
+  }
+}
+
+function refreshPhotoSelection(previousId) {
+  if (chapter !== 'photo' || previousId === currentPhoto()?.item.id) return;
+  selection = null;
+  renderAssets();
+  renderInspector();
 }
 
 function setSelected(id) {
@@ -356,14 +433,18 @@ function setPlaying(value) {
 }
 
 function seek(target) {
+  const previousId = chapter === 'photo' ? currentPhoto()?.item.id : null;
   current = clamp(target,0,total());
+  refreshPhotoSelection(previousId);
   durationLabel();
   updateClip();
   syncMedia(true);
 }
 
 function chooseFiles(list) {
-  const accepted = Array.from(list).filter(file => file.type.startsWith(sections[chapter].accept.split('/')[0] + '/'));
+  const accepts = sections[chapter].accept.split('/')[0] + '/';
+  const accepted = Array.from(list).filter(file => file.type.startsWith(accepts) ||
+    (chapter === 'photo' && !file.type && /\.(jpe?g|png|gif|webp|avif|heic|heif|tiff?|bmp)$/i.test(file.name)));
   const config = active();
   if (!accepted.length) { notify(chapter === 'video' ? '请选择视频文件。' : '请选择图片文件。'); return; }
   if (chapter === 'music' || (chapter === 'photo' && config.assets.every(item => !item.blob))) {
@@ -376,6 +457,7 @@ function chooseFiles(list) {
   }));
   config.assets.push(...newItems);
   newItems.forEach(loadItem);
+  if (chapter === 'photo') newItems.forEach(hydratePhotoMetadata);
   setSelected(newItems[0].id);
   seekToPhoto(newItems[0].id);
   updateTimeline();
@@ -463,118 +545,6 @@ function drawAsset(item,rect,now,w,h,small) {
   hit.push({id:item.id,x,y,width,height,radians});
 }
 
-function photoRects(layout,count,w,h) {
-  if (count === 1) return [[.5,.39,.77,.59,0]];
-  if (layout === 'collage' && count === 3) return [[.29,.38,.39,.45,-9],[.50,.34,.32,.53,7],[.72,.43,.33,.40,-6]];
-  if (layout === 'collage' && count === 2) return [[.35,.37,.48,.53,-8],[.67,.41,.42,.46,8]];
-  if (layout === 'hero') {
-    const width = Math.min(.14,.82/(count-1));
-    return [[.5,.33,.78,.48,0], ...Array.from({length:count-1},(_,i) => [.5+(i-(count-2)/2)*width,.64,width*.9,.12,0])];
-  }
-  const columns = Math.ceil(Math.sqrt(count*(w>h ? 1.5 : 1)));
-  const rows = Math.ceil(count/columns);
-  return Array.from({length:count},(_,i) => [
-    .08+(.5+i%columns)*.84/columns, .08+(.5+Math.floor(i/columns))*.62/rows,
-    .8/columns,.58/rows,layout === 'collage' ? (i%2 ? 5 : -5) : 0
-  ]);
-}
-
-function mosaicRects(count,index,portrait) {
-  const patterns = {
-    0:[[0,0,1,1]],
-    1:[[0,0,.65,1],[.65,0,.35,1]],
-    2:[[0,0,.51,1],[.51,0,.49,.56],[.51,.56,.49,.44]],
-    3:[[0,0,.38,.57],[.38,0,.62,.57],[0,.57,.57,.43],[.57,.57,.43,.43]],
-    4:[[0,0,.24,.57],[.24,0,.31,.57],[.55,0,.45,.57],[0,.57,.58,.43],[.58,.57,.42,.43]],
-    5:[[0,0,.27,.55],[.27,0,.26,.55],[.53,0,.47,.55],[0,.55,.23,.45],[.23,.55,.52,.45],[.75,.55,.25,.45]]
-  };
-  return patterns[count].map(([x,y,w,h]) => {
-    const left = index%2 ? 1-x-w : x;
-    return portrait ? [y,left,h,w] : [left,y,w,h];
-  });
-}
-
-function mosaicImage(item,x,y,w,h,small,phase) {
-  const node = loadItem(item).node;
-  ctx.fillStyle = '#211932bb';
-  ctx.fillRect(x,y,w,h);
-  const sourceW = node.naturalWidth, sourceH = node.naturalHeight;
-  if (!sourceW || !sourceH) return;
-  const angle = Number(item.angle)*Math.PI/180;
-  const cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle));
-  const rotatedW = w*cos+h*sin, rotatedH = h*cos+w*sin;
-  const motion = active().motion;
-  const drift = motion === 'drift' ? (Math.sin(phase*Math.PI)*.025) : 0;
-  const zoom = motion === 'zoom' ? phase*.12 : motion === 'drift' ? .055 : 0;
-  const panX = (item.x+drift)*canvas.width;
-  const panY = item.y*canvas.height;
-  const scale = Math.max(rotatedW/sourceW,rotatedH/sourceH)*(Math.max(1,item.scale)+zoom);
-  const dw = sourceW*scale, dh = sourceH*scale;
-  const u = clamp(panX*Math.cos(angle)+panY*Math.sin(angle),-(dw-rotatedW)/2,(dw-rotatedW)/2);
-  const v = clamp(-panX*Math.sin(angle)+panY*Math.cos(angle),-(dh-rotatedH)/2,(dh-rotatedH)/2);
-  ctx.save();
-  ctx.translate(x+w/2,y+h/2);
-  ctx.rotate(angle);
-  ctx.drawImage(node,u-dw/2,v-dh/2,dw,dh);
-  ctx.restore();
-  if (selection === item.id && !present && !exporting) {
-    ctx.strokeStyle = '#c9b4ff';
-    ctx.lineWidth = small*.006;
-    ctx.strokeRect(x+ctx.lineWidth/2,y+ctx.lineWidth/2,w-ctx.lineWidth,h-ctx.lineWidth);
-  }
-}
-
-function mosaicText(config,x,y,w,h,small) {
-  const colors = palettes[config.palette];
-  const r = Math.round(colors[9]*.30+10), g = Math.round(colors[10]*.30+10), b = Math.round(colors[11]*.30+10);
-  ctx.fillStyle = 'rgba('+r+','+g+','+b+',.85)';
-  ctx.fillRect(x,y,w,h);
-  if (!config.title.trim() && !config.note.trim()) return;
-  const font = Math.min(small*.072*config.textSize/100,w*.19,h*.30);
-  const subfont = Math.min(font*.49,small*.036);
-  const cx = x+w*clamp(.5+config.textX,.25,.75);
-  const centerY = y+h*clamp(.5+config.textY,.28,.72);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  ctx.shadowColor = '#0a071da0';
-  ctx.shadowBlur = small*.016;
-  const ty = centerY-(config.title.trim() ? font*.7 : subfont*.6) - (config.note.trim() && config.title.trim() ? subfont*.65 : 0);
-  const titleHeight = fitText(config.title,cx,ty,w*.88,font,750,'#fff',2);
-  fitText(config.note,cx,ty+titleHeight+(titleHeight ? subfont*.37 : 0),w*.86,subfont,500,'#f2edf9',3);
-}
-
-function drawMosaic(page,w,h,small,elapsed,incoming,hitTest) {
-  const config = active();
-  const gap = (config.mosaicGap ?? 0)*small/720;
-  const margin = small*.025;
-  const textIndex = {0:0,1:1,2:2,3:2,4:3,5:4}[page.assets.length];
-  const rects = mosaicRects(page.assets.length,page.index,h>w);
-  const phase = clamp(elapsed/page.length,0,1);
-  let imageIndex = 0;
-  for (const [i,rect] of rects.entries()) {
-    const [rx,ry,rw,rh] = rect;
-    const x = margin+rx*(w-2*margin)+gap/2, y = margin+ry*(h-2*margin)+gap/2;
-    const width = rw*(w-2*margin)-gap, height = rh*(h-2*margin)-gap;
-    const item = i === textIndex ? null : page.assets[imageIndex++];
-    const progress = incoming ? clamp((elapsed-i*.055)/Math.min(.48,page.length*.28),0,1) : 1;
-    const eased = 1-Math.pow(1-progress,3);
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(x,y,width,height);
-    ctx.clip();
-    if (incoming) {
-      ctx.globalAlpha = eased;
-      if (config.motion !== 'fade') ctx.translate(0,(1-eased)*Math.min(height*.27,small*.08));
-    }
-    if (item) mosaicImage(item,x,y,width,height,small,phase);
-    else mosaicText(config,x,y,width,height,small);
-    ctx.restore();
-    if (!hitTest) continue;
-    if (item) hit.push({id:item.id,x:x+width/2,y:y+height/2,width,height,radians:0});
-    else textHit = {x,y,width,height};
-  }
-}
-
 function fitText(text,x,y,width,size,weight,color,maxLines) {
   if (!text.trim()) return 0;
   ctx.font = weight+' '+size+'px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
@@ -614,26 +584,152 @@ function overlayText(config,w,h,small) {
   textHit = {x:side ? x : x-width/2,y,width,height};
 }
 
+function glassCard(x,y,w,h) {
+  const radius = 36;
+  ctx.save();
+  rounded(x,y,w,h,radius);
+  ctx.shadowColor = '#080713bc';
+  ctx.shadowOffsetY = 14;
+  ctx.shadowBlur = 38;
+  const glass = ctx.createLinearGradient(x,y,x+w,y+h);
+  glass.addColorStop(0,'#e9ecff27');
+  glass.addColorStop(.4,'#6f77ab34');
+  glass.addColorStop(1,'#a9a3df23');
+  ctx.fillStyle = glass;
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.save();
+  ctx.clip();
+  const highlight = ctx.createRadialGradient(x+w*.13,y-22,10,x+w*.13,y-22,w*.69);
+  highlight.addColorStop(0,'#edf0ff4a');
+  highlight.addColorStop(.36,'#bdd6ff19');
+  highlight.addColorStop(1,'#bdd6ff00');
+  ctx.fillStyle = highlight;
+  ctx.fillRect(x,y,w,h);
+  ctx.restore();
+  const rim = ctx.createLinearGradient(x,y,x+w,y+h);
+  rim.addColorStop(0,'#ffffffbb');
+  rim.addColorStop(.35,'#c6c8ee36');
+  rim.addColorStop(.66,'#bcbae422');
+  rim.addColorStop(1,'#ebdfff88');
+  ctx.strokeStyle = rim;
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function photoCardTop(item) {
+  const node = loadItem(item).node;
+  const height = node.naturalWidth && node.naturalHeight ? Math.min(635,622*node.naturalHeight/node.naturalWidth) : 415;
+  return Math.max(570,428+height/2);
+}
+
+function photoCardHeight(item) {
+  const lines = Object.values(item.capture ?? {}).filter(Boolean).length;
+  const title = item.title?.trim() ?? '';
+  const story = item.story?.trim() ?? '';
+  const storyLines = story.split('\n').reduce((sum,line) => sum+Math.max(1,Math.ceil(line.length/23)),0);
+  return clamp(55+(lines ? 42+lines*34 : 0)+(lines && (title || story) ? 22 : 0)+
+    (title || story ? 40 : 0)+(title ? (title.length > 15 ? 95 : 54) : 0)+(story ? storyLines*33+10 : 0),
+  140,475);
+}
+
+function photoCard(item,w,h,editable) {
+  const width = 622, height = photoCardHeight(item);
+  const x = 49+w*(item.cardX ?? 0), y = Math.min(photoCardTop(item)+h*(item.cardY ?? 0),h-height-10);
+  glassCard(x,y,width,height);
+  if (editable) textHit = {x,y,width,height};
+  const capture = item.capture ?? {};
+  const lines = [capture.device,capture.lens,capture.settings,capture.date].filter(Boolean);
+  const story = item.story?.trim() ?? '';
+  const title = item.title?.trim() ?? '';
+  const hasStory = Boolean(title || story);
+  const contentX = x+36, contentW = width-72;
+  let contentY = y+30;
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.shadowColor = '#080713c7';
+  ctx.shadowBlur = 8;
+  if (lines.length) {
+    contentY += fitText('拍摄信息',contentX,contentY,contentW,19,700,'#e4dfff',1)+11;
+    for (const [index,line] of lines.entries()) {
+      contentY += fitText(line,contentX,contentY,contentW,index === 0 && capture.device ? 27 : 20,
+        index === 0 && capture.device ? 700 : 500,'#f5f3ff',1)+6;
+    }
+  }
+  if (lines.length && hasStory) {
+    ctx.fillStyle = '#ded8ff45';
+    ctx.fillRect(contentX,contentY+7,contentW,1);
+    contentY += 22;
+  }
+  if (hasStory) {
+    contentY += fitText('故事背景',contentX,contentY,contentW,19,700,'#e4dfff',1)+11;
+    if (title) contentY += fitText(title,contentX,contentY,contentW,35,750,'#fff',2)+11;
+    if (story) {
+      const available = Math.max(49,y+height-25-contentY);
+      const size = clamp(Math.sqrt(available*contentW/Math.max(story.length,1)*.70),16,27);
+      fitText(story,contentX,contentY,contentW,size,500,'#f7f5ff',Math.max(1,Math.floor(available/(size*1.23))));
+    }
+  }
+  ctx.restore();
+}
+
+function drawPhoto(w,h,small) {
+  const slide = currentPhoto();
+  if (!slide) {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    fitText('导入照片开始放映',w/2,h*.46,w*.85,small*.06,700,'#fff',1);
+    ctx.restore();
+    return;
+  }
+  const {item,offset,length,index} = slide;
+  const config = active();
+  const node = loadItem(item).node;
+  const progress = clamp((current-offset)/length,0,1);
+  const editable = !present && !exporting;
+  const scale = clamp(item.scale ?? 1,.7,1.35)*(config.motion === 'zoom' ? 1+progress*.042 : 1);
+  const sourceWidth = node.naturalWidth || 4;
+  const sourceHeight = node.naturalHeight || 3;
+  const fit = Math.min(622/sourceWidth,635/sourceHeight)*scale;
+  const width = sourceWidth*fit, height = sourceHeight*fit;
+  const x = w*(.5+(item.x ?? 0)), y = h*(.303+(item.y ?? 0));
+  const opacity = (playing || exporting) && index > 0 && config.motion !== 'none' ?
+    .22+.78*clamp((current-offset)/(config.motion === 'fade' ? .24 : .42),0,1) : 1;
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  rounded(x-width/2,y-height/2,width,height,29);
+  ctx.shadowColor = '#080714bb';
+  ctx.shadowBlur = 35;
+  ctx.shadowOffsetY = 10;
+  ctx.fillStyle = '#28243d';
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.save();
+  ctx.clip();
+  drawCover(node,x-width/2,y-height/2,width,height);
+  ctx.restore();
+  ctx.strokeStyle = '#e9e0ff73';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  if (editable) hit.push({id:item.id,x,y,width,height,radians:0});
+  if (item.title || item.story || Object.values(item.capture ?? {}).some(Boolean) || editable) photoCard(item,w,h,editable);
+  ctx.restore();
+}
+
 function draw(now) {
   const w = canvas.width, h = canvas.height, small = Math.min(w,h);
   const config = active();
   hit.length = 0;
   textHit = null;
   background(now,w,h,config);
-  if (isMosaic()) {
-    const page = currentMosaic(), elapsed = Math.max(0,current-page.offset);
-    const transition = (playing || exporting) && page.index > 0 && config.motion !== 'none' && elapsed < Math.min(.48,page.length*.28)+.28;
-    if (transition) {
-      const prior = mosaicPages()[page.index-1];
-      drawMosaic(prior,w,h,small,prior.length,false,false);
-    }
-    drawMosaic(page,w,h,small,elapsed,transition,true);
+  if (chapter === 'photo') {
+    drawPhoto(w,h,small);
     return;
   }
-  if (chapter === 'photo') {
-    const rectangles = photoRects(config.layout,config.assets.length,w,h);
-    config.assets.forEach((item,index) => drawAsset(item,rectangles[index],now,w,h,small));
-  } else if (chapter === 'music' && config.assets[0]) {
+  if (chapter === 'music' && config.assets[0]) {
     const side = w > h;
     const size = Math.min(w*(side ? .33 : .68),h*(side ? .64 : .45));
     drawAsset(config.assets[0],[side ? .29 : .5,side ? .5 : .30,size/w,size/h,-5],now,w,h,small);
@@ -657,11 +753,13 @@ function tick(now) {
   previous = now;
   if (exporting) return;
   if (playing) {
+    const before = chapter === 'photo' ? currentPhoto()?.item.id : null;
     current = Math.min(total(),current+elapsed);
+    if (!present) refreshPhotoSelection(before);
     syncMedia();
     durationLabel();
     if ((chapter === 'video' && currentClip()?.item.id !== visibleClip) ||
-        (isMosaic() && currentMosaic().item.id !== visibleClip)) updateClip();
+        (chapter === 'photo' && currentPhoto()?.item.id !== visibleClip)) updateClip();
   }
   draw(now);
   if (playing && current >= total()) {
@@ -685,20 +783,31 @@ function selectAt(event) {
 
 canvas.addEventListener('pointerdown', event => {
   if (present || exporting || event.button !== 0) return;
-  setSelected(selectAt(event));
-  if (!selection) return;
+  const layer = selectAt(event);
+  if (!layer) return;
+  setPlaying(false);
+  setSelected(layer);
   const bounds = canvas.getBoundingClientRect();
   const config = active(), item = picked();
-  drag = {startX:event.clientX,startY:event.clientY,width:bounds.width,height:bounds.height,
-    x:item?.x ?? config.textX,y:item?.y ?? config.textY,item,config};
+  const photo = chapter === 'photo';
+  const target = photo ? item : item ?? config;
+  const xKey = layer === 'text' ? (photo ? 'cardX' : 'textX') : 'x';
+  const yKey = layer === 'text' ? (photo ? 'cardY' : 'textY') : 'y';
+  drag = {
+    startX:event.clientX,startY:event.clientY,width:bounds.width,height:bounds.height,
+    x:target[xKey] ?? 0,y:target[yKey] ?? 0,target,xKey,yKey,
+    limitX:photo ? (layer === 'text' ? .085 : .32) : .9,
+    limitY:photo ? (layer === 'text' ? .27 : .32) : .9
+  };
   canvas.setPointerCapture(event.pointerId);
 });
 canvas.addEventListener('pointermove', event => {
   if (!drag) return;
-  const x = clamp(drag.x+(event.clientX-drag.startX)/drag.width,-.9,.9);
-  const y = clamp(drag.y+(event.clientY-drag.startY)/drag.height,-.9,.9);
-  if (drag.item) { drag.item.x = x; drag.item.y = y; }
-  else { drag.config.textX = x; drag.config.textY = y; }
+  const x = clamp(drag.x+(event.clientX-drag.startX)/drag.width,-drag.limitX,drag.limitX);
+  const maxY = drag.yKey === 'cardY' ? (1280-photoCardHeight(drag.target)-10-photoCardTop(drag.target))/1280 : drag.limitY;
+  const y = clamp(drag.y+(event.clientY-drag.startY)/drag.height,-drag.limitY,maxY);
+  drag.target[drag.xKey] = x;
+  drag.target[drag.yKey] = y;
   save();
 });
 canvas.addEventListener('lostpointercapture', () => { drag = null; });
@@ -749,10 +858,12 @@ el('assets').addEventListener('click', event => {
     config.assets = config.assets.filter(asset => asset.id !== id);
     if (item) release(item);
     if (selection === id) selection = null;
+    if (chapter === 'photo') setPlaying(false);
     renderAssets();
     renderInspector();
     updateTimeline();
     seek(current);
+    if (chapter === 'photo') { renderAssets(); renderInspector(); }
     save();
   }
 });
@@ -765,7 +876,17 @@ function updateField(event) {
   const isNumber = control.type === 'number' || control.type === 'range';
   if (control.type === 'number' && event.type !== 'change') return;
   const value = isNumber ? Number(control.value) : control.value;
-  if (key === 'time') {
+  if (key === 'photoSeconds') {
+    const index = currentPhoto()?.index ?? 0;
+    config.photoSeconds = clamp(value,2,20);
+    control.value = config.photoSeconds;
+    seek(index*photoSeconds());
+    updateTimeline();
+    renderAssets();
+  } else if (key.startsWith('capture-') && item) {
+    item.capture ??= {};
+    item.capture[key.slice(8)] = value;
+  } else if (key === 'time') {
     config.time = clamp(value,2,60);
     control.value = config.time;
     seek(current);
@@ -780,15 +901,12 @@ function updateField(event) {
     updateTimeline();
     seek(reel().find(clip => clip.item === item)?.offset ?? 0);
   } else config[key] = value;
-  if (key === 'layout') {
-    updateHint();
-    renderInspector();
-    seekToPhoto(selection);
-    updateTimeline();
-  }
   save();
 }
 
+el('inspector').addEventListener('focusin',event => {
+  if (chapter === 'photo' && event.target.matches('input,textarea,select')) setPlaying(false);
+});
 el('inspector').addEventListener('input',updateField);
 el('inspector').addEventListener('change',event => { if (event.target.type === 'number') updateField(event); });
 el('inspector').addEventListener('click',event => {
@@ -801,7 +919,7 @@ el('inspector').addEventListener('click',event => {
     configureAudio();
   } else if (item) {
     const index = config.assets.indexOf(item);
-    if (action === 'reset') Object.assign(item,{x:0,y:0,scale:1,angle:0});
+    if (action === 'reset') Object.assign(item,{x:0,y:0,scale:1,angle:0,...(chapter === 'photo' ? {cardX:0,cardY:0} : {})});
     else {
       const next = clamp(index+(action === 'earlier' ? -1 : 1),0,config.assets.length-1);
       config.assets.splice(index,1);
@@ -829,12 +947,14 @@ el('track').addEventListener('click',event => {
   const clip = event.target.closest('[data-goto]');
   if (!clip) return;
   if (chapter === 'video') setSelected(clip.dataset.id);
+  if (chapter === 'photo') setPlaying(false);
   seek(Number(clip.dataset.goto));
 });
 function showChapter(delta) {
   for (let i=keys.indexOf(chapter)+delta;i>=0 && i<keys.length;i+=delta) {
     const key = keys[i];
     if (key === 'video' && !project.chapters.video.assets.some(item => item.duration)) continue;
+    if (key === 'photo' && !project.chapters.photo.assets.length) continue;
     changeChapter(key,true);
     return;
   }
@@ -843,7 +963,8 @@ el('presentation').onclick = () => {
   present = true;
   document.body.classList.add('showing');
   el('show-tools').hidden = false;
-  changeChapter('photo',true);
+  if (project.chapters.photo.assets.length) changeChapter('photo',true);
+  else showChapter(1);
   el('show-close').focus();
 };
 function closeShow() {
@@ -879,7 +1000,7 @@ el('png').onclick = () => {
 
 el('movie').onclick = async () => {
   el('export-dialog').close();
-  if (!total()) { notify('请先导入可播放的视频。'); return; }
+  if (!total()) { notify(chapter === 'photo' ? '请先导入照片。' : '请先导入可播放的视频。'); return; }
   if (!window.MediaRecorder || !canvas.captureStream) { notify('当前浏览器无法录制画布视频。'); return; }
   let stream, recorder, statusTimer, audioTrack;
   const savedTime = current;
@@ -959,11 +1080,25 @@ el('movie').onclick = async () => {
 (async function start() {
   try {
     const saved = await openDraft();
-    if (saved?.chapters && ratios[saved.ratio]) project = saved;
+    if (saved?.chapters && ratios[saved.ratio]) {
+      project = saved;
+      const photo = project.chapters.photo;
+      if (!photo.photoSeconds) {
+        const first = photo.assets[0];
+        if (first) {
+          first.title ??= photo.title;
+          first.story ??= photo.note;
+          for (const item of photo.assets) Object.assign(item,{x:0,y:0,scale:1,angle:0});
+        }
+        photo.photoSeconds = 5;
+        save();
+      }
+    }
     el('save-status').textContent = saved ? '已保存在本机' : '仅储存在本机';
   } catch { el('save-status').textContent = '仅本次编辑'; }
   el('project').value = project.name;
   keys.forEach(key => project.chapters[key].assets.forEach(loadItem));
+  project.chapters.photo.assets.forEach(hydratePhotoMetadata);
   configureAudio();
   layoutStudio();
   requestAnimationFrame(tick);

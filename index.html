@@ -24,7 +24,7 @@
     <ul id="assets"></ul>
   </aside>
   <section class="workspace" aria-label="编辑画布">
-    <div class="work-head"><div><span class="eyebrow">工作画布</span><h1 id="work-title">年度照片</h1></div><label class="ratio"><span>画幅</span><select id="ratio"><option value="wide">16:9 横版</option><option value="portrait">9:16 竖版</option><option value="square">1:1 方形</option></select></label></div>
+    <div class="work-head"><div><span class="eyebrow">工作画布</span><h1 id="work-title">年度照片</h1></div><label class="ratio" id="ratio-control"><span>画幅</span><select id="ratio"><option value="wide">16:9 横版</option><option value="portrait">9:16 竖版</option><option value="square">1:1 方形</option></select></label><span id="photo-ratio" class="ratio-tag" hidden>9:16 · 手机竖版</span></div>
     <div id="stage-wrap" class="stage-wrap"><div id="stage" data-ratio="wide"><canvas id="frame" aria-label="画面预览，按住并拖动照片或文字可调整位置"></canvas></div></div>
     <div id="transport" class="transport"><button id="back" class="icon" aria-label="回到开头" title="回到开头">↤</button><button id="play" class="play" aria-label="播放">▶</button><button id="forward" class="icon" aria-label="跳到结尾" title="跳到结尾">↦</button><span id="time">0:00 / 0:08</span><span id="move-hint" class="move-hint">点击画面选择图层，拖动调整位置</span></div>
     <section class="timeline panel"><div class="panel-head"><h2>时间线</h2><span id="timeline-label"></span></div><div class="scrubber"><input id="seek" type="range" aria-label="播放进度" min="0" step=".01" value="0"></div><div id="track" class="track"></div></section>
@@ -39,5 +39,7 @@
 <div id="show-tools" hidden><button id="show-prev" class="button">上一章</button><button id="show-play" class="button">暂停</button><button id="show-next" class="button">下一章</button><button id="show-close" class="button primary">退出放映</button></div>
 <div id="notice" role="status" hidden></div>
 <script src="aurora.js"></script>
+<script src="vendor/exifr-7.1.3.js"></script>
+<script src="photo-metadata.js"></script>
 <script src="studio.js"></script>
 </body></html>
