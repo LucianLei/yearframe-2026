@@ -20,19 +20,21 @@ const palettes = {
 };
 const ratios = {wide:[1280,720],portrait:[720,1280],square:[960,960]};
 const sceneNames = {0:'上下绽放',1:'俯视圆波',3:'贴边特写',17:'双端柔波'};
-const starter = (type, options) => ({
+const starter = options => ({
   title:'', note:'', artist:'', time:8, scene:'0', palette:'violet', light:72, speed:75,
-  motion:'drift', layout:'collage', textX:0, textY:0, textSize:100, assets:[], ...options
+  motion:'drift', layout:'collage', mosaicGap:0, textX:0, textY:0, textSize:100, assets:[], ...options
 });
 const example = (id, name, src) => ({id,name,src,kind:'image',x:0,y:0,scale:1,angle:0});
 let project = {
   name:'我的 2026 年度回顾', ratio:'wide',
   chapters:{
-    photo:starter('photo',{title:'今年的这几帧',note:'有些瞬间，值得再看一遍。',assets:[
-      example('coast','示例 · 原野','coast.jpg'),example('dawn','示例 · 夜色','dawn.jpg'),example('city','示例 · 城市','city.jpg')
+    photo:starter({layout:'mosaic',title:'今年的这几帧',note:'有些瞬间，值得再看一遍。',assets:[
+      example('coast','示例 · 原野','coast.jpg'),example('dawn','示例 · 夜色','dawn.jpg'),
+      example('city','示例 · 城市','city.jpg'),example('lake','示例 · 湖面','lake.jpg'),
+      example('field','示例 · 清晨','field.jpg'),example('mountain','示例 · 山谷','mountain.jpg')
     ]}),
-    video:starter('video',{title:'相册里有声音的几秒',note:'',palette:'mint'}),
-    music:starter('music',{title:'写给 2026 的歌',artist:'歌手 · 专辑',note:'把这首歌，留在这一年。',scene:'17',palette:'amber',assets:[example('cover','示例 · 专辑封面','dawn.jpg')]})
+    video:starter({title:'相册里有声音的几秒',note:'',palette:'mint'}),
+    music:starter({title:'写给 2026 的歌',artist:'歌手 · 专辑',note:'把这首歌，留在这一年。',scene:'17',palette:'amber',assets:[example('cover','示例 · 专辑封面','dawn.jpg')]})
   }
 };
 let chapter = 'photo', current = 0, playing = false, present = false, exporting = false;
@@ -140,6 +142,25 @@ function total() {
   return reel().reduce((seconds,clip) => seconds + clip.length,0);
 }
 
+function mosaicPages() {
+  const config = project.chapters.photo;
+  const count = config.assets.length;
+  const pages = Math.max(1,Math.ceil(count/5));
+  const size = Math.ceil(count/pages);
+  const length = config.time/pages;
+  return Array.from({length:pages},(_,i) => ({
+    index:i, item:{id:'mosaic-'+i,name:'拼图 '+(i+1)}, offset:i*length, length,
+    assets:config.assets.slice(i*size,(i+1)*size)
+  }));
+}
+
+const isMosaic = () => chapter === 'photo' && active().layout === 'mosaic';
+
+function currentMosaic() {
+  const pages = mosaicPages();
+  return pages[Math.min(pages.length-1,Math.floor(current/pages[0].length))];
+}
+
 function currentClip() {
   const clips = reel();
   return clips.find(clip => current < clip.offset + clip.length) || clips.at(-1);
@@ -211,10 +232,11 @@ function durationLabel() {
 
 function updateTimeline() {
   const limit = durationLabel();
-  el('timeline-label').textContent = chapter === 'video' ? (reel().length + ' 个片段') : (limit + ' 秒');
+  el('timeline-label').textContent = chapter === 'video' ? (reel().length + ' 个片段') :
+    isMosaic() ? mosaicPages().length + ' 组拼图 · ' + limit + ' 秒' : limit + ' 秒';
   el('play').disabled = !limit;
   el('seek').disabled = !limit;
-  const items = chapter === 'video' ? reel() : [{item:{id:'scene',name:sections[chapter].title},length:limit,offset:0}];
+  const items = chapter === 'video' ? reel() : isMosaic() ? mosaicPages() : [{item:{id:'scene',name:sections[chapter].title},length:limit,offset:0}];
   el('track').innerHTML = items.map(clip =>
     '<button class="clip" style="flex:' + (clip.length || 1) + '" data-goto="' + clip.offset + '" data-id="' + escape(clip.item.id) + '" title="' + escape(clip.item.name) + '">' +
     escape(clip.item.name) + ' · ' + Number(clip.length.toFixed(1)) + 's</button>'
@@ -223,7 +245,7 @@ function updateTimeline() {
 }
 
 function updateClip() {
-  visibleClip = chapter === 'video' ? currentClip()?.item.id : 'scene';
+  visibleClip = chapter === 'video' ? currentClip()?.item.id : isMosaic() ? currentMosaic().item.id : 'scene';
   for (const clip of el('track').children) clip.classList.toggle('current',clip.dataset.id === visibleClip);
 }
 
@@ -257,12 +279,13 @@ function renderInspector() {
   const fields = field(chapter === 'music' ? '歌曲 / 专辑' : '标题','title','text',config.title,'maxlength="100"') +
     (chapter === 'music' ? field('歌手 / 推荐语','artist','text',config.artist,'maxlength="100"') : '') +
     field(chapter === 'music' ? '歌词 / 文案，每行一句' : '说明文字','note','textarea',config.note);
-  const layout = chapter === 'photo' ? select('照片构图','layout',config.layout,{collage:'错落拼贴',grid:'整齐网格',hero:'单张为主'}) : '';
+  const layout = chapter === 'photo' ? select('照片构图','layout',config.layout,{mosaic:'回忆拼图',collage:'错落拼贴',grid:'整齐网格',hero:'单张为主'}) +
+    (isMosaic() ? field('拼图间距','mosaicGap','range',config.mosaicGap ?? 0,'min="0" max="18" step="1"') : '') : '';
   const clipFields = item && chapter === 'video' && item.duration ?
     '<div class="fields">' + field('起点（秒）','clip-start','number',Number(item.start.toFixed(2)),'min="0" step=".1"') +
     field('终点（秒）','clip-end','number',Number(item.end.toFixed(2)),'min=".1" step=".1"') + '</div>' : '';
   const itemFields = item ? section(escape(item.name),
-    '<div class="fields">' + field('缩放','item-scale','range',item.scale,'min=".3" max="2" step=".01"') +
+    '<div class="fields">' + field('缩放','item-scale','range',isMosaic() ? Math.max(1,item.scale) : item.scale,isMosaic() ? 'min="1" max="3" step=".01"' : 'min=".3" max="3" step=".01"') +
     field('旋转','item-angle','range',item.angle,'min="-35" max="35" step="1"') + '</div>' + clipFields +
     '<div class="row-actions"><button class="button" data-action="earlier">前移</button><button class="button" data-action="later">后移</button><button class="button" data-action="reset">复位</button></div>') : '';
   const audioFields = chapter === 'music' ? section('音频',
@@ -286,6 +309,7 @@ function layoutStudio() {
       '"><span class="symbol" aria-hidden="true">' + info.icon + '</span><span><b>' + info.title + '</b><small>' + info.hint + '</small></span></button>';
   }).join('');
   el('work-title').textContent = sections[chapter].title;
+  updateHint();
   [canvas.width,canvas.height] = ratios[project.ratio];
   el('ratio').value = project.ratio;
   el('stage').dataset.ratio = project.ratio;
@@ -294,6 +318,16 @@ function layoutStudio() {
   renderAssets();
   renderInspector();
   updateTimeline();
+}
+
+function updateHint() {
+  el('move-hint').textContent = isMosaic() ? '拖动照片调整格内裁切' : '点击画面选择图层，拖动调整位置';
+}
+
+function seekToPhoto(id) {
+  if (!isMosaic()) return;
+  const page = mosaicPages().find(group => group.assets.some(asset => asset.id === id));
+  if (page && page.index !== currentMosaic().index) seek(page.offset+.001);
 }
 
 function setSelected(id) {
@@ -332,7 +366,7 @@ function chooseFiles(list) {
   const accepted = Array.from(list).filter(file => file.type.startsWith(sections[chapter].accept.split('/')[0] + '/'));
   const config = active();
   if (!accepted.length) { notify(chapter === 'video' ? '请选择视频文件。' : '请选择图片文件。'); return; }
-  if (chapter === 'music') {
+  if (chapter === 'music' || (chapter === 'photo' && config.assets.every(item => !item.blob))) {
     config.assets.forEach(release);
     config.assets = [];
   }
@@ -343,6 +377,7 @@ function chooseFiles(list) {
   config.assets.push(...newItems);
   newItems.forEach(loadItem);
   setSelected(newItems[0].id);
+  seekToPhoto(newItems[0].id);
   updateTimeline();
   save();
 }
@@ -444,6 +479,102 @@ function photoRects(layout,count,w,h) {
   ]);
 }
 
+function mosaicRects(count,index,portrait) {
+  const patterns = {
+    0:[[0,0,1,1]],
+    1:[[0,0,.65,1],[.65,0,.35,1]],
+    2:[[0,0,.51,1],[.51,0,.49,.56],[.51,.56,.49,.44]],
+    3:[[0,0,.38,.57],[.38,0,.62,.57],[0,.57,.57,.43],[.57,.57,.43,.43]],
+    4:[[0,0,.24,.57],[.24,0,.31,.57],[.55,0,.45,.57],[0,.57,.58,.43],[.58,.57,.42,.43]],
+    5:[[0,0,.27,.55],[.27,0,.26,.55],[.53,0,.47,.55],[0,.55,.23,.45],[.23,.55,.52,.45],[.75,.55,.25,.45]]
+  };
+  return patterns[count].map(([x,y,w,h]) => {
+    const left = index%2 ? 1-x-w : x;
+    return portrait ? [y,left,h,w] : [left,y,w,h];
+  });
+}
+
+function mosaicImage(item,x,y,w,h,small,phase) {
+  const node = loadItem(item).node;
+  ctx.fillStyle = '#211932bb';
+  ctx.fillRect(x,y,w,h);
+  const sourceW = node.naturalWidth, sourceH = node.naturalHeight;
+  if (!sourceW || !sourceH) return;
+  const angle = Number(item.angle)*Math.PI/180;
+  const cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle));
+  const rotatedW = w*cos+h*sin, rotatedH = h*cos+w*sin;
+  const motion = active().motion;
+  const drift = motion === 'drift' ? (Math.sin(phase*Math.PI)*.025) : 0;
+  const zoom = motion === 'zoom' ? phase*.12 : motion === 'drift' ? .055 : 0;
+  const panX = (item.x+drift)*canvas.width;
+  const panY = item.y*canvas.height;
+  const scale = Math.max(rotatedW/sourceW,rotatedH/sourceH)*(Math.max(1,item.scale)+zoom);
+  const dw = sourceW*scale, dh = sourceH*scale;
+  const u = clamp(panX*Math.cos(angle)+panY*Math.sin(angle),-(dw-rotatedW)/2,(dw-rotatedW)/2);
+  const v = clamp(-panX*Math.sin(angle)+panY*Math.cos(angle),-(dh-rotatedH)/2,(dh-rotatedH)/2);
+  ctx.save();
+  ctx.translate(x+w/2,y+h/2);
+  ctx.rotate(angle);
+  ctx.drawImage(node,u-dw/2,v-dh/2,dw,dh);
+  ctx.restore();
+  if (selection === item.id && !present && !exporting) {
+    ctx.strokeStyle = '#c9b4ff';
+    ctx.lineWidth = small*.006;
+    ctx.strokeRect(x+ctx.lineWidth/2,y+ctx.lineWidth/2,w-ctx.lineWidth,h-ctx.lineWidth);
+  }
+}
+
+function mosaicText(config,x,y,w,h,small) {
+  const colors = palettes[config.palette];
+  const r = Math.round(colors[9]*.30+10), g = Math.round(colors[10]*.30+10), b = Math.round(colors[11]*.30+10);
+  ctx.fillStyle = 'rgba('+r+','+g+','+b+',.85)';
+  ctx.fillRect(x,y,w,h);
+  if (!config.title.trim() && !config.note.trim()) return;
+  const font = Math.min(small*.072*config.textSize/100,w*.19,h*.30);
+  const subfont = Math.min(font*.49,small*.036);
+  const cx = x+w*clamp(.5+config.textX,.25,.75);
+  const centerY = y+h*clamp(.5+config.textY,.28,.72);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.shadowColor = '#0a071da0';
+  ctx.shadowBlur = small*.016;
+  const ty = centerY-(config.title.trim() ? font*.7 : subfont*.6) - (config.note.trim() && config.title.trim() ? subfont*.65 : 0);
+  const titleHeight = fitText(config.title,cx,ty,w*.88,font,750,'#fff',2);
+  fitText(config.note,cx,ty+titleHeight+(titleHeight ? subfont*.37 : 0),w*.86,subfont,500,'#f2edf9',3);
+}
+
+function drawMosaic(page,w,h,small,elapsed,incoming,hitTest) {
+  const config = active();
+  const gap = (config.mosaicGap ?? 0)*small/720;
+  const margin = small*.025;
+  const textIndex = {0:0,1:1,2:2,3:2,4:3,5:4}[page.assets.length];
+  const rects = mosaicRects(page.assets.length,page.index,h>w);
+  const phase = clamp(elapsed/page.length,0,1);
+  let imageIndex = 0;
+  for (const [i,rect] of rects.entries()) {
+    const [rx,ry,rw,rh] = rect;
+    const x = margin+rx*(w-2*margin)+gap/2, y = margin+ry*(h-2*margin)+gap/2;
+    const width = rw*(w-2*margin)-gap, height = rh*(h-2*margin)-gap;
+    const item = i === textIndex ? null : page.assets[imageIndex++];
+    const progress = incoming ? clamp((elapsed-i*.055)/Math.min(.48,page.length*.28),0,1) : 1;
+    const eased = 1-Math.pow(1-progress,3);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x,y,width,height);
+    ctx.clip();
+    if (incoming) {
+      ctx.globalAlpha = eased;
+      if (config.motion !== 'fade') ctx.translate(0,(1-eased)*Math.min(height*.27,small*.08));
+    }
+    if (item) mosaicImage(item,x,y,width,height,small,phase);
+    else mosaicText(config,x,y,width,height,small);
+    ctx.restore();
+    if (!hitTest) continue;
+    if (item) hit.push({id:item.id,x:x+width/2,y:y+height/2,width,height,radians:0});
+    else textHit = {x,y,width,height};
+  }
+}
+
 function fitText(text,x,y,width,size,weight,color,maxLines) {
   if (!text.trim()) return 0;
   ctx.font = weight+' '+size+'px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
@@ -487,7 +618,18 @@ function draw(now) {
   const w = canvas.width, h = canvas.height, small = Math.min(w,h);
   const config = active();
   hit.length = 0;
+  textHit = null;
   background(now,w,h,config);
+  if (isMosaic()) {
+    const page = currentMosaic(), elapsed = Math.max(0,current-page.offset);
+    const transition = (playing || exporting) && page.index > 0 && config.motion !== 'none' && elapsed < Math.min(.48,page.length*.28)+.28;
+    if (transition) {
+      const prior = mosaicPages()[page.index-1];
+      drawMosaic(prior,w,h,small,prior.length,false,false);
+    }
+    drawMosaic(page,w,h,small,elapsed,transition,true);
+    return;
+  }
   if (chapter === 'photo') {
     const rectangles = photoRects(config.layout,config.assets.length,w,h);
     config.assets.forEach((item,index) => drawAsset(item,rectangles[index],now,w,h,small));
@@ -517,7 +659,8 @@ function tick(now) {
     current = Math.min(total(),current+elapsed);
     syncMedia();
     durationLabel();
-    if (chapter === 'video' && currentClip()?.item.id !== visibleClip) updateClip();
+    if ((chapter === 'video' && currentClip()?.item.id !== visibleClip) ||
+        (isMosaic() && currentMosaic().item.id !== visibleClip)) updateClip();
   }
   draw(now);
   if (playing && current >= total()) {
@@ -596,6 +739,7 @@ el('assets').addEventListener('click', event => {
     const id = selectButton.dataset.select;
     setSelected(id);
     if (chapter === 'video') seek(reel().find(clip => clip.item.id === id)?.offset ?? current);
+    else seekToPhoto(id);
   }
   if (remove) {
     const id = remove.dataset.remove;
@@ -635,6 +779,12 @@ function updateField(event) {
     updateTimeline();
     seek(reel().find(clip => clip.item === item)?.offset ?? 0);
   } else config[key] = value;
+  if (key === 'layout') {
+    updateHint();
+    renderInspector();
+    seekToPhoto(selection);
+    updateTimeline();
+  }
   save();
 }
 
@@ -658,6 +808,7 @@ el('inspector').addEventListener('click',event => {
     }
     updateTimeline();
     if (chapter === 'video') seek(reel().find(clip => clip.item === item)?.offset ?? 0);
+    else seekToPhoto(item.id);
     renderAssets();
   }
   renderInspector();
