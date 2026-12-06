@@ -655,6 +655,7 @@ function tick(now) {
   lastFrame = now;
   const elapsed = previous ? Math.min((now-previous)/1000,.15) : 0;
   previous = now;
+  if (exporting) return;
   if (playing) {
     current = Math.min(total(),current+elapsed);
     syncMedia();
@@ -888,7 +889,13 @@ el('movie').onclick = async () => {
     document.body.classList.add('recording');
     seek(0);
     draw(performance.now());
-    stream = canvas.captureStream(30);
+    stream = canvas.captureStream(0);
+    let videoTrack = stream.getVideoTracks()[0];
+    if (!videoTrack?.requestFrame) {
+      videoTrack?.stop();
+      stream = canvas.captureStream(30);
+      videoTrack = stream.getVideoTracks()[0];
+    }
     if (chapter === 'video' || (chapter === 'music' && audio.dataset.url)) {
       if (chapter === 'video') reel().forEach(clip => wireAudio(loadItem(clip.item).node));
       else wireAudio(audio);
@@ -896,7 +903,7 @@ el('movie').onclick = async () => {
       audioTrack = audioOutput.stream.getAudioTracks()[0];
       stream.addTrack(audioTrack);
     }
-    const formats = ['video/mp4','video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'];
+    const formats = ['video/mp4;codecs=avc1.420034,mp4a.40.2','video/webm;codecs=vp8,opus','video/webm','video/mp4'];
     const mimeType = formats.find(format => MediaRecorder.isTypeSupported(format));
     recorder = new MediaRecorder(stream,mimeType ? {mimeType,videoBitsPerSecond:6500000} : {});
     const chunks = [];
@@ -905,13 +912,29 @@ el('movie').onclick = async () => {
       recorder.onerror = event => reject(event.error);
       recorder.onstop = resolve;
     });
-    recorder.start(250);
-    setPlaying(true);
+    const length = total();
     const startedAt = performance.now();
+    let lastSecond = -1;
+    recorder.start(250);
+    draw(startedAt);
+    videoTrack?.requestFrame?.();
+    setPlaying(true);
     statusTimer = setInterval(() => {
-      notify('正在录制 ' + displayTime(current) + ' / ' + displayTime(total()) + '，请保持页面开启',true);
-      if (current >= total() || performance.now()-startedAt > total()*1000+4000) recorder.stop();
-    },160);
+      const now = performance.now();
+      current = Math.min(length,(now-startedAt)/1000);
+      syncMedia();
+      draw(now);
+      videoTrack?.requestFrame?.();
+      if (Math.floor(current) !== lastSecond) {
+        lastSecond = Math.floor(current);
+        notify('正在录制 ' + displayTime(current) + ' / ' + displayTime(length) + '，请保持页面开启',true);
+      }
+      if (current >= length) {
+        clearInterval(statusTimer);
+        setPlaying(false);
+        setTimeout(() => { if (recorder.state !== 'inactive') recorder.stop(); },80);
+      }
+    },1000/30);
     await complete;
     const type = recorder.mimeType || mimeType || 'video/webm';
     const blob = new Blob(chunks,{type});
