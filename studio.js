@@ -527,6 +527,59 @@ function background(now,w,h,config) {
   return colors;
 }
 
+let backdropTitleMask;
+
+function drawBackdropTitle(title,w,y,size,colors) {
+  const font = '800 '+size+'px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
+  const key = JSON.stringify([title,w,font]);
+  if (backdropTitleMask?.key !== key) {
+    const glyph = document.createElement('canvas');
+    glyph.width = w;
+    glyph.height = Math.ceil(size*1.5);
+    const glyphContext = glyph.getContext('2d');
+    glyphContext.font = font;
+    glyphContext.textAlign = 'center';
+    glyphContext.textBaseline = 'middle';
+    glyphContext.fillText(title,w/2,glyph.height/2,w*.95);
+
+    const mask = document.createElement('canvas');
+    mask.width = glyph.width;
+    mask.height = glyph.height;
+    const edge = mask.getContext('2d');
+    const radius = Math.max(.75,size*.006);
+    for (let direction = 0; direction < 8; direction++) {
+      const angle = direction*Math.PI/4;
+      edge.drawImage(glyph,radius*Math.cos(angle),radius*Math.sin(angle));
+    }
+    // Subtract the filled glyph from the expanded silhouette, including overlapping strokes.
+    edge.globalCompositeOperation = 'destination-out';
+    edge.drawImage(glyph,0,0);
+    edge.globalCompositeOperation = 'destination-in';
+    edge.fillStyle = 'rgba(0,0,0,.39)';
+    edge.fillRect(0,0,mask.width,mask.height);
+    edge.globalCompositeOperation = 'destination-over';
+    edge.globalAlpha = .12;
+    edge.drawImage(glyph,0,0);
+
+    const ink = document.createElement('canvas');
+    ink.width = mask.width;
+    ink.height = mask.height;
+    backdropTitleMask = {key,mask,ink,color:null};
+  }
+  const layer = backdropTitleMask;
+  const color = colorString(colors);
+  if (color !== layer.color) {
+    const inkContext = layer.ink.getContext('2d');
+    inkContext.globalCompositeOperation = 'copy';
+    inkContext.drawImage(layer.mask,0,0);
+    inkContext.globalCompositeOperation = 'source-in';
+    inkContext.fillStyle = color;
+    inkContext.fillRect(0,0,layer.ink.width,layer.ink.height);
+    layer.color = color;
+  }
+  ctx.drawImage(layer.ink,0,y-layer.ink.height/2);
+}
+
 function drawBackdropType(w,h,colors,config) {
   if (config.backdropType === 'off') return;
   const year = project.name.match(/\b(?:19|20)\d{2}\b/)?.[0] ?? '2026';
@@ -547,17 +600,7 @@ function drawBackdropType(w,h,colors,config) {
   ctx.fillText(year.slice(2),w*.965,h*(portrait ? .60 : .61),w*.62);
   ctx.strokeText(year.slice(2),w*.965,h*(portrait ? .60 : .61),w*.62);
   ctx.restore();
-  if (!title) return;
-  ctx.save();
-  ctx.font = '800 '+(portrait ? w*.224 : small*.24)+'px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = colorString(light,.12);
-  ctx.strokeStyle = colorString(light,.39);
-  ctx.lineWidth = small*.0016;
-  ctx.fillText(title,w*.5,h*(portrait ? .9 : .79),w*.95);
-  ctx.strokeText(title,w*.5,h*(portrait ? .9 : .79),w*.95);
-  ctx.restore();
+  if (title) drawBackdropTitle(title,w,h*(portrait ? .9 : .79),portrait ? w*.224 : small*.24,light);
 }
 
 function drawCover(node,x,y,w,h,fit = 'cover') {
