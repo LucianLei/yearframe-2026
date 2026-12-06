@@ -306,6 +306,20 @@ function select(label, key, value, options) {
 }
 function section(title, content) { return '<section><h3>' + title + '</h3>' + content + '</section>'; }
 
+function backdropInspector(config) {
+  const source = config.colorSource ?? 'media';
+  return section('Afterglow 背景',
+    select('取色方式','colorSource',source,{media:'跟随画面色彩',manual:'固定色调'}) +
+    select(source === 'media' ? '无素材时的色调' : '色调','palette',config.palette,
+      {violet:'紫罗兰',mint:'青绿色',amber:'琥珀色'}) +
+    select('光环场景','scene',config.scene,sceneNames) +
+    '<div class="fields">' + field('亮度','light','range',config.light,'min="0" max="100"') +
+    field('速度','speed','range',config.speed,'min="0" max="180"') + '</div>') +
+    section('背景大字',
+      select('显示背景大字','backdropType',config.backdropType ?? 'on',{on:'显示',off:'隐藏'}) +
+      field('章节大字','backdropTitle','text',config.backdropTitle ?? sections[chapter].title,'maxlength="14"'));
+}
+
 function renderInspector() {
   const config = active();
   const item = picked();
@@ -331,10 +345,7 @@ function renderInspector() {
   el('inspector').innerHTML = section('文字',fields + field('文字大小','textSize','range',config.textSize,'min="55" max="150"')) +
     itemFields + section('构图与动画',select('前景动效','motion',config.motion,{drift:'轻微漂浮',zoom:'慢推近',fade:'淡入',none:'静止'}) +
       (chapter === 'video' ? '' : field('时长（秒）','time','number',config.time,'min="2" max="60" step="1"'))) +
-    section('Afterglow 背景',select('光环场景','scene',config.scene,sceneNames) +
-      select('色调','palette',config.palette,{violet:'紫罗兰',mint:'青绿色',amber:'琥珀色'}) +
-      '<div class="fields">' + field('亮度','light','range',config.light,'min="0" max="100"') +
-      field('速度','speed','range',config.speed,'min="0" max="180"') + '</div>') + audioFields;
+    backdropInspector(config) + audioFields;
 }
 
 function renderPhotoInspector(config,item) {
@@ -357,10 +368,7 @@ function renderPhotoInspector(config,item) {
   el('inspector').innerHTML = details + section('放映',
     field('每张停留（秒）','photoSeconds','number',photoSeconds(),'min="2" max="20" step="1"') +
     select('切换效果','motion',config.motion,{drift:'柔和淡入',zoom:'轻微推近',fade:'淡入',none:'直接切换'})
-  ) + section('Afterglow 背景',select('光环场景','scene',config.scene,sceneNames) +
-    select('色调','palette',config.palette,{violet:'紫罗兰',mint:'青绿色',amber:'琥珀色'}) +
-    '<div class="fields">' + field('亮度','light','range',config.light,'min="0" max="100"') +
-    field('速度','speed','range',config.speed,'min="0" max="180"') + '</div>');
+  ) + backdropInspector(config);
   const story = el('inspector').querySelector('[data-field="item-story"]');
   if (story) story.maxLength = 200;
 }
@@ -473,8 +481,24 @@ function rounded(x,y,w,h,r) {
   ctx.roundRect(x,y,w,h,Math.min(r,w/2,h/2));
 }
 
+function backdropItem() {
+  if (chapter === 'photo') return currentPhoto()?.item;
+  if (chapter === 'video') return currentClip()?.item;
+  return active().assets[0];
+}
+
+function colorString(rgb,alpha = 1) {
+  const [r,g,b] = rgb.map(Math.round);
+  return 'rgba('+r+','+g+','+b+','+alpha+')';
+}
+
 function background(now,w,h,config) {
-  ctx.fillStyle = '#0c0c17';
+  const item = config.colorSource !== 'manual' ? backdropItem() : null;
+  const target = (item && sampleBackdrop(loadItem(item).node)) || palettes[config.palette] || palettes.violet;
+  const colors = backdropColors(target,now,chapter);
+  const base = colors.slice(9,12).map(channel => 8+channel*.26);
+  const depth = colors.slice(6,9).map(channel => 6+channel*.055);
+  ctx.fillStyle = colorString(base);
   ctx.fillRect(0,0,w,h);
   const life = exporting || present ? current : now/1000;
   const fraction = ((life * config.speed / 100 / 9) % 1 + 1) % 1;
@@ -482,26 +506,59 @@ function background(now,w,h,config) {
   ctx.globalAlpha = config.light/100;
   if (glow) {
     try {
-      const colors = palettes[config.palette].map(color => color/255);
-      glow.render(fraction,colors,[.72,.8,.24],Number(config.scene));
+      glow.render(fraction,colors.map(channel => channel/255),[.72,.8,.24],Number(config.scene));
       ctx.drawImage(aurora,0,0,w,h);
     } catch { glow = null; }
   }
   if (!glow) {
     const gradient = ctx.createRadialGradient(w*.5,h*.5,0,w*.5,h*.5,Math.hypot(w,h)*.54);
     const stops = [0,.29,.36,.41,.54,.62,.69,.84,.94,1];
-    const [r,g,b] = palettes[config.palette].slice(3,6);
     stops.forEach((stop,i) => gradient.addColorStop(clamp(stop+(i && i < 9 ? Math.sin(fraction*2*Math.PI)*.017 : 0),0,1),
-      i%3 === 2 ? 'rgba('+r+','+g+','+b+',.66)' : 'rgba(16,14,30,.4)'));
+      i%3 === 2 ? colorString(colors.slice(3,6),.66) : colorString(base,.4)));
     ctx.fillStyle = gradient;
     ctx.fillRect(0,0,w,h);
   }
   ctx.restore();
   const shade = ctx.createLinearGradient(0,0,0,h);
-  shade.addColorStop(0,'#130c2600');
-  shade.addColorStop(1,'#0d0b1ac7');
+  shade.addColorStop(0,colorString(depth,0));
+  shade.addColorStop(1,colorString(depth,.68));
   ctx.fillStyle = shade;
   ctx.fillRect(0,0,w,h);
+  return colors;
+}
+
+function drawBackdropType(w,h,colors,config) {
+  if (config.backdropType === 'off') return;
+  const year = project.name.match(/\b(?:19|20)\d{2}\b/)?.[0] ?? '2026';
+  const title = String(config.backdropTitle ?? sections[chapter].title).trim();
+  const portrait = h > w;
+  const small = Math.min(w,h);
+  const light = colors.slice(0,3);
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '700 '+(portrait ? w*.48 : h*.53)+'px "Baskerville","Georgia",serif';
+  const yearW = ctx.measureText(year).width;
+  const stretch = w*(portrait ? .99 : .92)/Math.max(1,yearW);
+  ctx.translate(w*.5,h*(portrait ? .126 : .18));
+  ctx.scale(stretch,1);
+  ctx.fillStyle = colorString(light,.135);
+  ctx.strokeStyle = colorString(light,.49);
+  ctx.lineWidth = small*.0018;
+  ctx.fillText(year,0,0);
+  ctx.strokeText(year,0,0);
+  ctx.restore();
+  if (!title) return;
+  ctx.save();
+  ctx.font = '800 '+(portrait ? w*.224 : small*.24)+'px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = colorString(light,.12);
+  ctx.strokeStyle = colorString(light,.39);
+  ctx.lineWidth = small*.0016;
+  ctx.fillText(title,w*.5,h*(portrait ? .9 : .79),w*.95);
+  ctx.strokeText(title,w*.5,h*(portrait ? .9 : .79),w*.95);
+  ctx.restore();
 }
 
 function drawCover(node,x,y,w,h,fit = 'cover') {
@@ -514,7 +571,7 @@ function drawCover(node,x,y,w,h,fit = 'cover') {
   return true;
 }
 
-function drawAsset(item,rect,now,w,h,small) {
+function drawAsset(item,rect,colors,w,h,small) {
   const config = active();
   const phase = Math.sin(current*1.7 + rect[0]*3) - Math.sin(rect[0]*3);
   const [cx,cy,rw,rh,angle=0] = rect;
@@ -531,7 +588,7 @@ function drawAsset(item,rect,now,w,h,small) {
   ctx.shadowColor = '#07051099';
   ctx.shadowBlur = small*.04;
   ctx.shadowOffsetY = small*.012;
-  ctx.fillStyle = '#27213a';
+  ctx.fillStyle = colorString(colors.slice(9,12).map(channel => 10+channel*.19));
   ctx.fill();
   ctx.shadowColor = 'transparent';
   ctx.save();
@@ -539,7 +596,7 @@ function drawAsset(item,rect,now,w,h,small) {
   drawCover(node,-width/2,-height/2,width,height,chapter === 'video' ? 'contain' : 'cover');
   ctx.restore();
   ctx.lineWidth = Math.max(2,small*(selection === item.id && !present && !exporting ? .006 : .0025));
-  ctx.strokeStyle = selection === item.id && !present && !exporting ? '#c9b4ff' : '#ffffff7a';
+  ctx.strokeStyle = selection === item.id && !present && !exporting ? colorString(colors.slice(0,3),.92) : '#ffffff7a';
   ctx.stroke();
   ctx.restore();
   hit.push({id:item.id,x,y,width,height,radians});
@@ -724,7 +781,8 @@ function draw(now) {
   const config = active();
   hit.length = 0;
   textHit = null;
-  background(now,w,h,config);
+  const colors = background(now,w,h,config);
+  drawBackdropType(w,h,colors,config);
   if (chapter === 'photo') {
     drawPhoto(w,h,small);
     return;
@@ -732,10 +790,10 @@ function draw(now) {
   if (chapter === 'music' && config.assets[0]) {
     const side = w > h;
     const size = Math.min(w*(side ? .33 : .68),h*(side ? .64 : .45));
-    drawAsset(config.assets[0],[side ? .29 : .5,side ? .5 : .30,size/w,size/h,-5],now,w,h,small);
+    drawAsset(config.assets[0],[side ? .29 : .5,side ? .5 : .30,size/w,size/h,-5],colors,w,h,small);
   } else if (chapter === 'video') {
     const clip = currentClip();
-    if (clip) drawAsset(clip.item,[.5,.39,.77,.61,0],now,w,h,small);
+    if (clip) drawAsset(clip.item,[.5,.39,.77,.61,0],colors,w,h,small);
     else {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -901,6 +959,10 @@ function updateField(event) {
     updateTimeline();
     seek(reel().find(clip => clip.item === item)?.offset ?? 0);
   } else config[key] = value;
+  if (key === 'colorSource') {
+    const paletteLabel = el('inspector').querySelector('[data-field="palette"]').parentElement.firstChild;
+    paletteLabel.textContent = value === 'media' ? '无素材时的色调' : '色调';
+  }
   save();
 }
 
@@ -1009,6 +1071,7 @@ el('movie').onclick = async () => {
     exporting = true;
     document.body.classList.add('recording');
     seek(0);
+    backdropBlend = null;
     draw(performance.now());
     stream = canvas.captureStream(0);
     let videoTrack = stream.getVideoTracks()[0];

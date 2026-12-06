@@ -329,7 +329,7 @@ float hash(vec2 p) {
 
 void main() {
   vec2 uv = gl_FragCoord.xy/uResolution;
-  vec3 base = vec3(.104,.107,.112);
+  vec3 base = mix(vec3(.065,.065,.075),uColor[3]*.30,.62);
   float vignette = dot(uv-.5, uv-.5);
   base -= vignette*.032;
   if(uSingleRing>=0 || uSingleGroup>=0) {
